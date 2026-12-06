@@ -183,8 +183,12 @@ jobs:
           $env:PUB_CACHE = "$env:RUNNER_TEMP/pub-cache"
           "PUB_CACHE=$env:PUB_CACHE" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           $env:PATH = "$env:SystemRoot\System32;$env:PATH"
-          & "$env:SystemRoot\System32\tar.exe" --version
-          if ($LASTEXITCODE -ne 0) { throw 'Windows bsdtar is required for media_kit 7z bundles.' }
+          $sevenZipDir = Join-Path $env:ProgramFiles '7-Zip'
+          if (Test-Path -LiteralPath (Join-Path $sevenZipDir '7z.exe')) {
+            $env:PATH = "$sevenZipDir;$env:PATH"
+            $sevenZipDir | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          }
+          if (-not (Get-Command 7z.exe -ErrorAction SilentlyContinue)) { throw '7-Zip is required to unpack the pinned Windows player library.' }
           & "$env:RUNNER_TEMP\flutter-sdk\bin\flutter.bat" config --no-analytics --enable-windows-desktop
           if ($LASTEXITCODE -ne 0) { throw 'Flutter bootstrap/config failed.' }
           & "$env:RUNNER_TEMP\flutter-sdk\bin\flutter.bat" --version
@@ -193,8 +197,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Flutter doctor failed.' }
       - name: Resolve dependencies
         run: flutter pub get
-      - name: Prepare ech_http for MSVC
-        run: python tool/prepare_ech_http_windows.py
+      - name: Prepare Windows native packages
+        shell: pwsh
+        run: |
+          python tool/prepare_ech_http_windows.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tool/prepare_media_kit_windows.py
+          exit $LASTEXITCODE
       - name: Build Windows x64
         env:
           APP_VERSION: ${{ needs.prepare.outputs.version }}
@@ -463,6 +472,7 @@ jobs:
           GH_REPO: suma-bot/kazumi-onedrive
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
           APP_VERSION: ${{ needs.prepare.outputs.version }}
+          PUBLISH_ANDROID: ${{ inputs.android }}
         shell: bash
         run: |
           set -euo pipefail
@@ -496,5 +506,10 @@ jobs:
                           raise SystemExit('This release version is not newer than an existing published release.')
           PY
           printf 'Independent Kazumi build from `%s`.\n\nUpstream application version: `%s`.\n\nSource: https://github.com/suma-bot/kazumi-onedrive/tree/%s\n\nGPL-3.0 upstream: https://github.com/Predidit/Kazumi (imported snapshot 1059fd0).\n\nWindows ZIP is unsigned. Android APK uses the fixed com.sumabot.kazumi certificate.\n' "$GITHUB_SHA" "$APP_VERSION" "$GITHUB_SHA" > "$RUNNER_TEMP/release-notes.md"
+          release_flags=(--latest)
+          if [[ "$PUBLISH_ANDROID" != true ]]; then
+            # A Windows-only preview must not replace the Android updater's Latest release.
+            release_flags=(--prerelease --latest=false)
+          fi
           gh release create "$RELEASE_TAG" "${assets[@]}" --repo "$GH_REPO" --target "$GITHUB_SHA" \
-            --title "Kazumi $RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md" --latest
+            --title "Kazumi $RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md" "${release_flags[@]}"
