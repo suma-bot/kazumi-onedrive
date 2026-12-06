@@ -182,6 +182,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Flutter doctor failed.' }
       - name: Resolve dependencies
         run: flutter pub get
+      - name: Prepare ech_http for MSVC
+        run: python tool/prepare_ech_http_windows.py
       - name: Build Windows x64
         env:
           APP_VERSION: ${{ needs.prepare.outputs.version }}

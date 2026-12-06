@@ -86,6 +86,7 @@ c841e22ce9863814007e46745472f60f6543d5220ad11cb5c669162ace74d555
 - Flutter `3.50.2` Git tag 已核对，对应 `7ba05ddf9b7af365a5d690bd7c42718d74a17a75`。工作流检出固定 SHA，再取得版本标签并断言仍指向该 SHA，移动到运行机临时目录后 bootstrap，避免 SDK 本身进入项目分析。
 - 本环境访问完整 Windows Flutter SDK 的 GCS 官方直链得到过 404；Git 来源的 SDK bootstrap 可避开该完整压缩包，但仍需要官方下载 Dart/引擎缓存。负责人已核对该引擎的 Dart ZIP 和 Linux/Windows/Android ARM64 artifacts 官方资源返回 200，GitHub runner 的实际下载结果以首次运行日志为准。
 - Windows 使用 `windows-2022` 的 Visual Studio C++ 工具链、Java 21 和原生 `System32/tar.exe`（bsdtar）。不能把 Git 自带的 GNU tar 排在前面：媒体库的 `.7z` 构建钩子需要 Windows bsdtar。ZIP 打包用 PowerShell `Compress-Archive`。
+- Windows 依赖 `ech_http 0.2.4` 会把证书包生成成超过 MSVC 限制的原始字符串。流水线在 `flutter pub get` 后运行 [兼容脚本](../tool/prepare_ech_http_windows.py)，将完全相同的证书字节改成数组；本机 Windows 构建也需在解依赖后运行该脚本一次。
 - Android 使用 Java 21、固定 NDK `28.2.13676358`、Android build-tools `35.0.0`。只传 `--target-platform=android-arm64 --split-per-abi`，不顺便构建 ARMv7/x64。Flutter/Gradle 可能下载项目要求的 compile/target SDK。
 - 内容快照的 `.gitmodules` 有 fastlane 声明，但 Git 索引里没有对应的 `160000` gitlink；本工作流不依赖 fastlane 或初始化这些子模块。
 - `media_kit` 固定到 `7b5dd6cd72cf7f98def6ad8a71f67f9817b296be`。其 [构建钩子](https://github.com/Predidit/media-kit/blob/7b5dd6cd72cf7f98def6ad8a71f67f9817b296be/media_kit/hook/build.dart) 按 [原生资源目录](https://github.com/Predidit/media-kit/blob/7b5dd6cd72cf7f98def6ad8a71f67f9817b296be/media_kit/hook/native_bundles.json) 下载并校验哈希。Android ARM64 使用 `libmpv-android-video-build v1.3.1` 的 JAR；Windows x64 使用 `202611230430` 的 `mpv-dev-x86_64-20261123-git-1eb941f.7z`。所需 libmpv/FFmpeg 随该资源提供，不再下载旧工作流中的另一套 FFmpeg 进行覆盖。
