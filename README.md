@@ -111,6 +111,8 @@
 
 ## 贡献
 
+Kazumi OneDrive 版贡献者：[huai-bot](https://github.com/huai-bot)。
+
 欢迎向我们的 [规则仓库](https://github.com/Predidit/KazumiRules) 提交您的自定义规则。您可以自由选择是否在规则中留下您的ID。详细的规则编写教程可以参考 [规则开发文档](https://kazumi.app/docs/rules/develop-rules)
 
 ## Q&A
