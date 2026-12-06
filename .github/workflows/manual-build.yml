@@ -279,8 +279,8 @@ jobs:
           echo "$RUNNER_TEMP/flutter-sdk/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/flutter-sdk/bin/flutter" config --no-analytics
           "$RUNNER_TEMP/flutter-sdk/bin/flutter" --version
-      - name: Resolve dependencies
-        run: flutter pub get
+      # Let the release build resolve packages and regenerate the Android
+      # registrant without development-only plugins such as flutter_native_splash.
       - name: Build unsigned ARM64 only
         env:
           APP_VERSION: ${{ needs.prepare.outputs.version }}
@@ -288,7 +288,7 @@ jobs:
           BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
         shell: bash
         run: |
-          flutter build apk --release --no-pub --target-platform=android-arm64 \
+          flutter build apk --release --target-platform=android-arm64 \
             --build-name="$APP_VERSION" --build-number="$BUILD_NUMBER" \
             --dart-define="KAZUMI_RELEASE_VERSION=$RELEASE_TAG"
       - name: Verify unsigned output and record provenance
