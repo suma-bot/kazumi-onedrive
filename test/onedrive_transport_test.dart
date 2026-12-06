@@ -172,14 +172,16 @@ void main() {
   });
 
   group('callback validation', () {
-    test('Android exact URI and state only; old/unrelated/duplicate callbacks rejected', () {
+    test('Android accepts Microsoft’s normalized root with matching state', () {
       final redirect = OAuthCallback.androidRedirect;
       expect(redirect.toString(), 'com.sumabot.kazumi.onedrive://auth');
       bool accepts(String uri) =>
           OAuthCallback.accepts(redirect, Uri.parse(uri), 'random-state');
       expect(accepts('$redirect?state=random-state&code=code'), isTrue);
-      expect(accepts('$redirect?state=old-state&code=code'), isFalse);
-      expect(accepts('$redirect/?state=random-state&code=code'), isFalse);
+      expect(accepts('$redirect/?state=random-state&code=code'), isTrue);
+      expect(accepts('$redirect/?state=random-state&error=access_denied'), isTrue);
+      expect(accepts('$redirect/?state=old-state&code=code'), isFalse);
+      expect(accepts('$redirect/other?state=random-state&code=code'), isFalse);
       expect(accepts('kazumi://bangumi?state=random-state&code=code'), isFalse);
       expect(
         accepts('$redirect?state=random-state&state=random-state&code=code'),
@@ -425,6 +427,8 @@ void main() {
       for (final url in [
         'http://public.files.1drv.com/ticket',
         'https://1drv.com.evil.test/ticket',
+        'https://my.microsoftpersonalcontent.com.evil.test/ticket',
+        'https://other.microsoftpersonalcontent.com/ticket',
         'https://127.0.0.1/ticket',
         'https://secret@public.files.1drv.com/ticket',
       ]) {
@@ -613,9 +617,15 @@ void main() {
                 302,
                 headers: {
                   'location':
-                      'https://public.files.1drv.com/ticket?download=opaque',
+                      'https://my.microsoftpersonalcontent.com/ticket?download=opaque',
                 },
               );
+            }
+            if (downloads == 0) {
+              expect(request.url.host, 'my.microsoftpersonalcontent.com');
+              expect(request.url.queryParameters['download'], 'opaque');
+            } else {
+              expect(request.url.host, 'public.files.1drv.com');
             }
             expect(request.followRedirects, isFalse);
             expect(request.headers.containsKey('Authorization'), isFalse);

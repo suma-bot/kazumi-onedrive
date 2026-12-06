@@ -82,7 +82,11 @@ class OAuthCallback {
             actual.host != expected.host ||
             actual.port != expected.port))
       return false;
-    if (actual.path != expected.path) return false;
+    // Microsoft adds a trailing slash to the Android callback's root path.
+    // Keep the exact registered URI for the authorization and token requests.
+    final androidRootWithSlash =
+        !relative && expected == androidRedirect && actual.path == '/';
+    if (actual.path != expected.path && !androidRootWithSlash) return false;
     final params = actual.queryParametersAll;
     if (params['state']?.length != 1 ||
         !_constantTimeEqual(params['state']!.single, state))

@@ -95,6 +95,7 @@ class GraphOneDriveStore implements OneDriveStore {
       return false;
     final host = uri.host.toLowerCase();
     return host == 'graph.microsoft.com' ||
+        host == 'my.microsoftpersonalcontent.com' ||
         [
           '1drv.com',
           'storage.live.com',
