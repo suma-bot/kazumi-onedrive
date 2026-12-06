@@ -382,15 +382,18 @@ Future<void> _capture(WidgetTester tester, String name) async {
   final boundary = tester.renderObject<RenderRepaintBoundary>(
     find.byKey(const ValueKey('onedrive-render')),
   );
-  final image = await boundary.toImage(pixelRatio: 1);
-  final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-  image.dispose();
-  expect(bytes, isNotNull);
   await tester.runAsync(() async {
-    final directory = Directory('.impeccable/review');
-    await directory.create(recursive: true);
-    await File('${directory.path}/$name.png')
-        .writeAsBytes(bytes!.buffer.asUint8List());
+    final image = await boundary.toImage(pixelRatio: 1);
+    try {
+      final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+      expect(bytes, isNotNull);
+      final directory = Directory('.impeccable/review');
+      await directory.create(recursive: true);
+      await File('${directory.path}/$name.png')
+          .writeAsBytes(bytes!.buffer.asUint8List());
+    } finally {
+      image.dispose();
+    }
   });
 }
 

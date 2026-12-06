@@ -192,7 +192,7 @@ jobs:
           BUILD_NUMBER: ${{ needs.prepare.outputs.windows_build_number }}
         shell: pwsh
         run: |
-          flutter build windows --release --no-pub --target-platform=windows-x64 --build-name="$env:APP_VERSION" --build-number="$env:BUILD_NUMBER" --dart-define="KAZUMI_RELEASE_VERSION=$env:RELEASE_TAG"
+          flutter build windows --release --no-pub --build-name="$env:APP_VERSION" --build-number="$env:BUILD_NUMBER" --dart-define="KAZUMI_RELEASE_VERSION=$env:RELEASE_TAG"
           if ($LASTEXITCODE -ne 0) { throw 'Windows build failed.' }
       - name: Package complete portable bundle and licenses
         env:
@@ -242,6 +242,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.2.2
+        with:
+          packages: platform-tools
       - name: Install native tools and exact NDK
         shell: bash
         run: |
@@ -320,6 +323,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.2.2
+        with:
+          packages: platform-tools
       - name: Install signing tools before accessing any signing secrets
         run: sdkmanager 'build-tools;35.0.0'
       - name: Download exact artifact ID from this run
