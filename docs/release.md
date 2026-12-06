@@ -74,12 +74,12 @@ c841e22ce9863814007e46745472f60f6543d5220ad11cb5c669162ace74d555
 
 - 页面显示和 Flutter `--build-name` 保持上游三段版本，如 `2.4.8`。
 - 本仓库 Releases 标签、文件名和 `KAZUMI_RELEASE_VERSION` 使用 `<上游三段版本>.<GITHUB_RUN_NUMBER>`，如 `2.4.8.1`。没有 `v` 前缀，全部是点分数字，供客户端比较更新。
-- Android Flutter `--build-number` 固定为 `1000000 + GITHUB_RUN_NUMBER`。
-- Windows VERSIONINFO 每段只能是 16 位，故其 `--build-number` 使用 `GITHUB_RUN_NUMBER % 65536`，不套用 Android 的百万基数。Windows 更新比较仍以完整 `KAZUMI_RELEASE_VERSION` 为准。
-- ARM64 split APK 最终 `versionCode = 10 × build-number + 2`。第一次运行得到 `10000012`；第二次得到 `10000022`。末位 `2` 是保留的 ARM64 ABI 编号。
+- 首发 APK `2.4.8.4` 的实际版本码为 `10020042`。后续 Android 版本码直接使用 `20000000 + GITHUB_RUN_NUMBER`，保证比首发包大，并随每次新构建增长。
+- Windows VERSIONINFO 每段只能是 16 位，故其 `--build-number` 使用 `GITHUB_RUN_NUMBER % 65536`。Windows 更新比较仍以完整 `KAZUMI_RELEASE_VERSION` 为准。
+- Android 只构建 ARM64，不按 ABI 切分；这避免 Flutter 和旧 Gradle 逻辑分别修改版号。
 - 即使上游版本号不变，新一次 **Run workflow** 的 Android 版本码仍然增长，固定包名、固定证书使安装覆盖升级成为可能。
 - **Re-run jobs** 属于同一次 run，不增长版本码。新迭代和新发布应重新点 **Run workflow**；现有 Releases 不覆盖。已经发过的旧版号不能再次设成最新版。
-- 不要降低固定基数，不要改 ABI 编号，不要删除再新建工作流以重置 run counter，也不要把同一密钥/包名拿到其它仓库另起计数。编号超过 Android `2100000000` 上限时工作流会失败，需先规划迁移。
+- 不要降低固定基数，不要重新加入 ABI 版号偏移，不要删除再新建工作流以重置 run counter，也不要把同一密钥/包名拿到其它仓库另起计数。编号超过 Android `2100000000` 上限时工作流会失败，需先规划迁移。
 
 ## 构建工具与上游资源
 
@@ -87,7 +87,7 @@ c841e22ce9863814007e46745472f60f6543d5220ad11cb5c669162ace74d555
 - 本环境访问完整 Windows Flutter SDK 的 GCS 官方直链得到过 404；Git 来源的 SDK bootstrap 可避开该完整压缩包，但仍需要官方下载 Dart/引擎缓存。负责人已核对该引擎的 Dart ZIP 和 Linux/Windows/Android ARM64 artifacts 官方资源返回 200，GitHub runner 的实际下载结果以首次运行日志为准。
 - Windows 使用 `windows-2022` 的 Visual Studio C++ 工具链、Java 21 和原生 `System32/tar.exe`（bsdtar）。不能把 Git 自带的 GNU tar 排在前面：媒体库的 `.7z` 构建钩子需要 Windows bsdtar。ZIP 打包用 PowerShell `Compress-Archive`。
 - Windows 依赖 `ech_http 0.2.4` 会把证书包生成成超过 MSVC 限制的原始字符串。流水线在 `flutter pub get` 后运行 [兼容脚本](../tool/prepare_ech_http_windows.py)，将完全相同的证书字节改成数组；本机 Windows 构建也需在解依赖后运行该脚本一次。
-- Android 使用 Java 21、固定 NDK `28.2.13676358`、Android build-tools `35.0.0`。只传 `--target-platform=android-arm64 --split-per-abi`，不顺便构建 ARMv7/x64。Flutter/Gradle 可能下载项目要求的 compile/target SDK。
+- Android 使用 Java 21、固定 NDK `28.2.13676358`、Android build-tools `35.0.0`。只传 `--target-platform=android-arm64`，不构建 ARMv7/x64。Flutter/Gradle 可能下载项目要求的 compile/target SDK。
 - 内容快照的 `.gitmodules` 有 fastlane 声明，但 Git 索引里没有对应的 `160000` gitlink；本工作流不依赖 fastlane 或初始化这些子模块。
 - `media_kit` 固定到 `7b5dd6cd72cf7f98def6ad8a71f67f9817b296be`。其 [构建钩子](https://github.com/Predidit/media-kit/blob/7b5dd6cd72cf7f98def6ad8a71f67f9817b296be/media_kit/hook/build.dart) 按 [原生资源目录](https://github.com/Predidit/media-kit/blob/7b5dd6cd72cf7f98def6ad8a71f67f9817b296be/media_kit/hook/native_bundles.json) 下载并校验哈希。Android ARM64 使用 `libmpv-android-video-build v1.3.1` 的 JAR；Windows x64 使用 `202611230430` 的 `mpv-dev-x86_64-20261123-git-1eb941f.7z`。所需 libmpv/FFmpeg 随该资源提供，不再下载旧工作流中的另一套 FFmpeg 进行覆盖。
 - 包含测试的 Linux job 也会运行原生钩子，因此安装 C++/CMake/Ninja，并需要访问目录指定的 Linux libmpv 资源。
