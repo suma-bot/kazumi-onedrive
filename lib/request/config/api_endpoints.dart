@@ -27,16 +27,19 @@ class ApiEndpoints {
   static const String gitcodeMirror =
       'https://raw.gitcode.com/gh_mirrors/ka/KazumiRules/raw/main/';
 
-  /// 在线升级
-  static const String latestApp =
-      'https://api.github.com/repos/Predidit/Kazumi/releases/latest';
+  /// The independent build must never offer an upstream-signed installer.
+  static const String editionSourceUrl =
+      'https://github.com/suma-bot/kazumi-onedrive';
+  static const String latestApp = '$editionSourceUrl/releases/latest';
+  static const String latestAppApi =
+      'https://api.github.com/repos/suma-bot/kazumi-onedrive/releases/latest';
+  static const String releaseVersion = String.fromEnvironment(
+    'KAZUMI_RELEASE_VERSION',
+    defaultValue: version,
+  );
 
   /// Bangumi 镜像测试后端
   static const String bangumiMirrorDomain = 'https://api.kazumi.fyi';
-
-  /// Kazumi 镜像后端应用更新
-  static const String latestAppMirror =
-      '$bangumiMirrorDomain/kazumi/v1/app/latest';
 
   /// 弹弹官网
   static const String dandanIndex = 'https://www.dandanplay.com/';

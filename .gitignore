@@ -34,6 +34,15 @@ migrate_working_dir/
 .pub/
 /build/
 
+# Release signing (credentials live in GitHub Actions secrets)
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.dpapi
+.playwright-mcp/
+.impeccable/review/
+
 # Symbolication related
 app.*.symbols
 

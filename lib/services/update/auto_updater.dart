@@ -65,12 +65,15 @@ class UpdateInfo {
 
 Map<String, dynamic>? getUpdateAssetForType(
     List<dynamic> assets, InstallationType type) {
-  final patterns = getUpdateFilePatterns(type).map((p) => p.toLowerCase());
+  final patterns = getUpdateFilePatterns(type);
+  if (patterns.isEmpty) return null;
 
   try {
     final asset = assets.cast<Map<String, dynamic>>().firstWhere((asset) {
       final name = (asset['name'] as String?)?.toLowerCase() ?? '';
-      return patterns.every((pattern) => name.contains(pattern));
+      // The Releases page also has .apk.sha256 and .zip.sha256 companions.
+      return name.endsWith(patterns.last) &&
+          patterns.every((pattern) => name.contains(pattern));
     });
     return asset;
   } catch (_) {
@@ -114,9 +117,7 @@ class AutoUpdater {
   final DownloadHttpClient _downloadClient = DownloadHttpClient.instance;
 
   List<InstallationType> _detectAvailableInstallationTypes() {
-    if (Platform.isWindows) {
-      return [InstallationType.windowsMsix, InstallationType.windowsPortable];
-    }
+    if (Platform.isWindows) return [InstallationType.windowsPortable];
     if (Platform.isLinux) {
       return [InstallationType.linuxDeb, InstallationType.linuxTar];
     }
@@ -135,7 +136,7 @@ class AutoUpdater {
       }
 
       final remoteVersion = data['tag_name'] as String;
-      final currentVersion = ApiEndpoints.version;
+      final currentVersion = ApiEndpoints.releaseVersion;
 
       if (needUpdate(currentVersion, remoteVersion)) {
         final availableTypes = _detectAvailableInstallationTypes();
@@ -160,7 +161,7 @@ class AutoUpdater {
   }
 
   Future<Map<String, dynamic>> _latestRelease() async {
-    final raw = await _downloadClient.getPlain(ApiEndpoints.latestAppMirror);
+    final raw = await _downloadClient.getPlain(ApiEndpoints.latestAppApi);
     final data = json.decode(raw);
     if (data is! Map) {
       throw Exception('Invalid update response');

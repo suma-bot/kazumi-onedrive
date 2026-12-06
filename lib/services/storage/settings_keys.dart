@@ -103,6 +103,7 @@ class SettingsKeys {
     true,
     group: SettingGroup.danmaku,
   );
+
   /// Off on desktop and on on mobile, like the B 站 client.
   static final pauseOnDanmakuEdit = SettingKey<bool>(
     'pauseOnDanmakuEdit',
@@ -321,6 +322,41 @@ class SettingsKeys {
     'webDavEnableDanmakuShield',
     false,
     group: SettingGroup.webdav,
+  );
+  static const oneDriveEnable = SettingKey<bool>(
+    'oneDriveEnable',
+    false,
+    group: SettingGroup.sync,
+  );
+  static const oneDriveEnableHistory = SettingKey<bool>(
+    'oneDriveEnableHistory',
+    false,
+    group: SettingGroup.sync,
+  );
+  static const oneDriveEnableCollect = SettingKey<bool>(
+    'oneDriveEnableCollect',
+    false,
+    group: SettingGroup.sync,
+  );
+  static const oneDriveEnableDanmakuShield = SettingKey<bool>(
+    'oneDriveEnableDanmakuShield',
+    false,
+    group: SettingGroup.sync,
+  );
+  static const oneDriveDataScope = SettingKey<String>(
+    'oneDriveDataScope',
+    '',
+    group: SettingGroup.sync,
+  );
+  static const oneDriveDeviceId = SettingKey<String>(
+    'oneDriveDeviceId',
+    '',
+    group: SettingGroup.sync,
+  );
+  static const oneDriveCollectState = SettingKey<String>(
+    'oneDriveCollectState',
+    '',
+    group: SettingGroup.sync,
   );
   static const danmakuShieldSyncDeviceId = SettingKey<String>(
     'danmakuShieldSyncDeviceId',
@@ -637,6 +673,13 @@ class SettingsKeys {
     webDavEnableHistory,
     webDavEnableCollect,
     webDavEnableDanmakuShield,
+    oneDriveEnable,
+    oneDriveEnableHistory,
+    oneDriveEnableCollect,
+    oneDriveEnableDanmakuShield,
+    oneDriveDataScope,
+    oneDriveDeviceId,
+    oneDriveCollectState,
     danmakuShieldSyncDeviceId,
     danmakuShieldSyncState,
     danmakuShieldSyncCorruptState,
@@ -693,7 +736,7 @@ class SettingsKeys {
   static List<SettingKey<Object?>> byGroup(SettingGroup group) {
     return [
       for (final key in all)
-        if (key.group == group) key
+        if (key.group == group) key,
     ];
   }
 

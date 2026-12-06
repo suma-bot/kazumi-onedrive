@@ -19,6 +19,7 @@ import 'package:kazumi/pages/settings/storage_settings.dart';
 import 'package:kazumi/pages/settings/super_resolution_settings.dart';
 import 'package:kazumi/pages/settings/sync/bangumi_sync_page.dart';
 import 'package:kazumi/pages/settings/sync/sync_settings_page.dart';
+import 'package:kazumi/pages/settings/sync/onedrive_sync_page.dart';
 import 'package:kazumi/pages/settings/sync/webdav_server_page.dart';
 import 'package:kazumi/pages/settings/sync/webdav_sync_page.dart';
 import 'package:kazumi/pages/settings/theme_settings_page.dart';
@@ -36,23 +37,37 @@ final settingsModule = createModule(
         sub
           ..route('/', child: (context, state) => const SettingsIndexPage())
           ..route('/sync', child: (context, state) => const SyncSettingsPage())
-          ..route('/bangumi/',
-              child: (context, state) => const BangumiSyncPage())
-          ..route('/webdav/',
-              child: (context, state) => WebDavSyncPage(
-                    danmakuShieldSync: inject<DanmakuShieldSyncService>(),
-                  ))
-          ..route('/webdav/editor',
-              child: (context, state) => const WebDavServerPage())
+          ..route(
+            '/bangumi/',
+            child: (context, state) => const BangumiSyncPage(),
+          )
+          ..route(
+            '/webdav/',
+            child: (context, state) => WebDavSyncPage(
+              danmakuShieldSync: inject<DanmakuShieldSyncService>(),
+            ),
+          )
+          ..route(
+            '/onedrive/',
+            child: (context, state) => const OneDriveSyncPage(),
+          )
+          ..route(
+            '/webdav/editor',
+            child: (context, state) => const WebDavServerPage(),
+          )
           ..route(
             '/update',
             child: (context, state) => const UpdateSettingsPage(),
           )
-          ..route('/storage',
-              child: (context, state) => const StorageSettingsPage())
+          ..route(
+            '/storage',
+            child: (context, state) => const StorageSettingsPage(),
+          )
           ..route('/storage/logs', child: (context, state) => const LogsPage())
-          ..route('/theme',
-              child: (context, state) => const ThemeSettingsPage())
+          ..route(
+            '/theme',
+            child: (context, state) => const ThemeSettingsPage(),
+          )
           ..route(
             '/theme/display',
             child: (context, state) => const SetDisplayMode(),
@@ -61,8 +76,10 @@ final settingsModule = createModule(
             '/keyboard',
             child: (context, state) => const KeyboardSettingsPage(),
           )
-          ..route('/player',
-              child: (context, state) => const PlayerSettingsPage())
+          ..route(
+            '/player',
+            child: (context, state) => const PlayerSettingsPage(),
+          )
           ..route(
             '/player/decoder',
             child: (context, state) => const DecoderSettings(),

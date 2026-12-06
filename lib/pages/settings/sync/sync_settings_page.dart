@@ -6,6 +6,7 @@ import 'package:kazumi/bean/widget/state_presentation.dart';
 import 'package:kazumi/pages/settings/sync/sync_settings_widgets.dart';
 import 'package:kazumi/services/storage/storage.dart';
 import 'package:kazumi/services/sync/bangumi_sync_service.dart';
+import 'package:kazumi/services/sync/onedrive_sync_service.dart';
 
 enum _SyncStatus {
   unconnected('未连接', Icons.link_off_rounded),
@@ -14,6 +15,9 @@ enum _SyncStatus {
   connectionError('连接异常', Icons.error_outline_rounded),
   enabled('已开启', Icons.check_circle_outline_rounded),
   disabled('已关闭', Icons.pause_circle_outline_rounded),
+  syncing('正在同步', Icons.sync_rounded),
+  syncError('同步异常', Icons.error_outline_rounded),
+  unsupported('暂不支持', Icons.info_outline_rounded),
   contentRequired('待选择内容', Icons.tune_rounded);
 
   const _SyncStatus(this.label, this.icon);
@@ -23,13 +27,18 @@ enum _SyncStatus {
 }
 
 class SyncSettingsPage extends StatefulWidget {
-  const SyncSettingsPage({super.key});
+  const SyncSettingsPage({super.key, this.oneDrive});
+
+  final OneDriveSyncService? oneDrive;
 
   @override
   State<SyncSettingsPage> createState() => _SyncSettingsPageState();
 }
 
 class _SyncSettingsPageState extends State<SyncSettingsPage> {
+  late final _oneDrive = widget.oneDrive ?? OneDriveSyncService();
+  late final _services = Listenable.merge([BangumiSyncService(), _oneDrive]);
+
   Future<void> _open(String route) async {
     await context.pushNamed(route);
     if (mounted) setState(() {});
@@ -37,99 +46,137 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
 
   @override
   Widget build(BuildContext context) => SettingsDetailScaffold(
-        title: const Text('同步设置'),
-        body: ListenableBuilder(
-          listenable: BangumiSyncService(),
-          builder: (context, _) {
-            final bangumi = BangumiSyncService();
-            final hasToken =
-                GStorage.getSetting(SettingsKeys.bangumiAccessToken)
-                    .trim()
-                    .isNotEmpty;
-            final bangumiEnabled =
-                GStorage.getSetting(SettingsKeys.bangumiSyncEnable);
-            final hasServer =
-                GStorage.getSetting(SettingsKeys.webDavURL).trim().isNotEmpty;
-            final webDavEnabled =
-                GStorage.getSetting(SettingsKeys.webDavEnable);
-            final hasSyncContent =
-                GStorage.getSetting(SettingsKeys.webDavEnableHistory) ||
-                    GStorage.getSetting(SettingsKeys.webDavEnableCollect) ||
-                    GStorage.getSetting(SettingsKeys.webDavEnableDanmakuShield);
-            final colors = Theme.of(context).colorScheme;
-            final cards = [
-              _SyncServiceCard(
-                title: '追番同步',
-                service: 'Bangumi',
-                description: '与 Bangumi 保持相同的追番状态。',
-                content: '想看 · 在看 · 看过 · 搁置 · 抛弃',
-                icon: Icons.bookmarks_rounded,
-                color: colors.secondaryContainer,
-                onColor: colors.onSecondaryContainer,
-                status: bangumi.isConnecting
-                    ? _SyncStatus.connecting
-                    : bangumi.lastError != null
-                        ? _SyncStatus.connectionError
-                        : !hasToken
-                            ? _SyncStatus.unconnected
-                            : bangumiEnabled
-                                ? _SyncStatus.enabled
-                                : _SyncStatus.disabled,
-                action: hasToken ? '管理追番同步' : '连接 Bangumi',
-                onPressed: () => _open('/settings/bangumi/'),
-              ),
-              _SyncServiceCard(
-                title: '多设备同步',
-                service: 'WebDAV',
-                description: '通过自己的云盘，在其他设备接着看。',
-                content: '观看记录 · 收藏 · 弹幕屏蔽词',
-                icon: Icons.devices_rounded,
-                color: colors.tertiaryContainer,
-                onColor: colors.onTertiaryContainer,
-                status: !hasServer
-                    ? _SyncStatus.unconfigured
-                    : webDavEnabled
-                        ? hasSyncContent
-                            ? _SyncStatus.enabled
-                            : _SyncStatus.contentRequired
-                        : _SyncStatus.disabled,
-                action: hasServer ? '管理多设备同步' : '设置 WebDAV',
-                onPressed: () => _open('/settings/webdav/'),
-              ),
-            ];
-            return SyncPageBody(
-              children: [
-                const SyncPageIntro(
-                  icon: Icons.sync_rounded,
-                  title: '让追番保持同步',
-                  description: 'Bangumi 与 WebDAV 可单独或同时启用',
-                ),
-                LayoutBuilder(
-                  builder: (context, constraints) {
-                    final largeText =
-                        MediaQuery.textScalerOf(context).scale(16) > 22;
-                    if (constraints.maxWidth >= 680 && !largeText) {
-                      return Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(child: cards[0]),
-                          const SizedBox(width: 16),
-                          Expanded(child: cards[1]),
-                        ],
-                      );
-                    }
-                    return Column(spacing: 16, children: cards);
-                  },
-                ),
-              ],
-            );
-          },
-        ),
-      );
+    title: const Text('同步设置'),
+    body: ListenableBuilder(
+      listenable: _services,
+      builder: (context, _) {
+        final bangumi = BangumiSyncService();
+        final hasToken = GStorage.getSetting(SettingsKeys.bangumiAccessToken)
+            .trim()
+            .isNotEmpty;
+        final bangumiEnabled = GStorage.getSetting(
+          SettingsKeys.bangumiSyncEnable,
+        );
+        final hasServer = GStorage.getSetting(SettingsKeys.webDavURL)
+            .trim()
+            .isNotEmpty;
+        final webDavEnabled = GStorage.getSetting(SettingsKeys.webDavEnable);
+        final hasSyncContent =
+            GStorage.getSetting(SettingsKeys.webDavEnableHistory) ||
+            GStorage.getSetting(SettingsKeys.webDavEnableCollect) ||
+            GStorage.getSetting(SettingsKeys.webDavEnableDanmakuShield);
+        final colors = Theme.of(context).colorScheme;
+        final cards = [
+          _SyncServiceCard(
+            title: '追番同步',
+            service: 'Bangumi',
+            description: '与 Bangumi 保持相同的追番状态。',
+            content: '想看 · 在看 · 看过 · 搁置 · 抛弃',
+            icon: Icons.bookmarks_rounded,
+            color: colors.secondaryContainer,
+            onColor: colors.onSecondaryContainer,
+            status: bangumi.isConnecting
+                ? _SyncStatus.connecting
+                : bangumi.lastError != null
+                ? _SyncStatus.connectionError
+                : !hasToken
+                ? _SyncStatus.unconnected
+                : bangumiEnabled
+                ? _SyncStatus.enabled
+                : _SyncStatus.disabled,
+            action: hasToken ? '管理追番同步' : '连接 Bangumi',
+            onPressed: () => _open('/settings/bangumi/'),
+          ),
+          _SyncServiceCard(
+            key: const ValueKey('sync-card-WebDAV'),
+            title: '多设备同步',
+            service: 'WebDAV',
+            description: '通过自己的云盘，在其他设备接着看。',
+            content: '观看记录 · 收藏 · 弹幕屏蔽词',
+            icon: Icons.devices_rounded,
+            color: colors.tertiaryContainer,
+            onColor: colors.onTertiaryContainer,
+            status: !hasServer
+                ? _SyncStatus.unconfigured
+                : webDavEnabled
+                ? hasSyncContent
+                      ? _SyncStatus.enabled
+                      : _SyncStatus.contentRequired
+                : _SyncStatus.disabled,
+            action: hasServer ? '管理多设备同步' : '设置 WebDAV',
+            onPressed: () => _open('/settings/webdav/'),
+          ),
+          _SyncServiceCard(
+            key: const ValueKey('sync-card-OneDrive'),
+            title: '多设备同步',
+            service: 'OneDrive',
+            description: '通过 Microsoft 云盘，在其他设备接着看。',
+            content: '观看记录 · 收藏 · 弹幕屏蔽词',
+            icon: Icons.cloud_outlined,
+            color: colors.tertiaryContainer,
+            onColor: colors.onTertiaryContainer,
+            status: !_oneDrive.supported
+                ? _SyncStatus.unsupported
+                : _oneDrive.isConnecting
+                ? _SyncStatus.connecting
+                : _oneDrive.isSyncing
+                ? _SyncStatus.syncing
+                : _oneDrive.lastError != null
+                ? _oneDrive.connected
+                      ? _SyncStatus.syncError
+                      : _SyncStatus.connectionError
+                : !_oneDrive.connected
+                ? _SyncStatus.unconnected
+                : !_oneDrive.enabled
+                ? _SyncStatus.disabled
+                : OneDriveSyncCategory.values.any(_oneDrive.isCategoryEnabled)
+                ? _SyncStatus.enabled
+                : _SyncStatus.contentRequired,
+            action: !_oneDrive.supported
+                ? '查看支持平台'
+                : _oneDrive.connected
+                ? '管理 OneDrive 同步'
+                : '连接 OneDrive',
+            onPressed: () => _open('/settings/onedrive/'),
+          ),
+        ];
+        return SyncPageBody(
+          children: [
+            const SyncPageIntro(
+              icon: Icons.sync_rounded,
+              title: '让追番保持同步',
+              description: 'Bangumi、WebDAV 与 OneDrive 可单独或同时启用',
+            ),
+            cards[0],
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final largeText =
+                    MediaQuery.textScalerOf(context).scale(16) > 22;
+                if (constraints.maxWidth >= 680 && !largeText) {
+                  return IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(child: cards[1]),
+                        const SizedBox(width: 16),
+                        Expanded(child: cards[2]),
+                      ],
+                    ),
+                  );
+                }
+                return Column(spacing: 16, children: cards.sublist(1));
+              },
+            ),
+          ],
+        );
+      },
+    ),
+  );
 }
 
 class _SyncServiceCard extends StatelessWidget {
   const _SyncServiceCard({
+    super.key,
     required this.title,
     required this.service,
     required this.description,
@@ -164,48 +211,65 @@ class _SyncServiceCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(28),
       ),
       child: Column(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              StateIconBadge(
-                icon: icon,
-                size: 56,
-                iconSize: 26,
-                backgroundColor: color,
-                foregroundColor: onColor,
+              Row(
+                children: [
+                  StateIconBadge(
+                    icon: icon,
+                    size: 56,
+                    iconSize: 26,
+                    backgroundColor: color,
+                    foregroundColor: onColor,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: _SyncStatusChip(status: status),
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: _SyncStatusChip(status: status),
+              const SizedBox(height: 20),
+              Text(
+                service,
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: theme.colorScheme.primary,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Semantics(
+                header: true,
+                child: Text(
+                  title,
+                  style: theme.textTheme.headlineSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(description, style: theme.textTheme.bodyMedium),
+              const SizedBox(height: 16),
+              Text(
+                content,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 20),
-          Text(service,
-              style: theme.textTheme.labelLarge
-                  ?.copyWith(color: theme.colorScheme.primary)),
-          const SizedBox(height: 6),
-          Semantics(
-            header: true,
-            child: Text(title,
-                style: theme.textTheme.headlineSmall
-                    ?.copyWith(fontWeight: FontWeight.w600)),
-          ),
-          const SizedBox(height: 8),
-          Text(description, style: theme.textTheme.bodyMedium),
-          const SizedBox(height: 16),
-          Text(content,
-              style: theme.textTheme.bodySmall
-                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-          const SizedBox(height: 24),
-          StateActionButton.tonal(
-            onPressed: onPressed,
-            text: action,
-            icon: Icons.arrow_forward_rounded,
+          Padding(
+            padding: const EdgeInsets.only(top: 24),
+            child: StateActionButton.tonal(
+              onPressed: onPressed,
+              text: action,
+              icon: Icons.arrow_forward_rounded,
+            ),
           ),
         ],
       ),
@@ -222,14 +286,12 @@ class _SyncStatusChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final (background, foreground) = switch (status) {
-      _SyncStatus.connectionError => (
-          colors.errorContainer,
-          colors.onErrorContainer
-        ),
+      _SyncStatus.connectionError ||
+      _SyncStatus.syncError => (colors.errorContainer, colors.onErrorContainer),
       _SyncStatus.enabled => (
-          colors.primaryContainer,
-          colors.onPrimaryContainer
-        ),
+        colors.primaryContainer,
+        colors.onPrimaryContainer,
+      ),
       _ => (colors.surfaceContainerHighest, colors.onSurfaceVariant),
     };
     return Container(
@@ -244,11 +306,11 @@ class _SyncStatusChip extends StatelessWidget {
           Icon(status.icon, size: 16, color: foreground),
           const SizedBox(width: 6),
           Flexible(
-            child: Text(status.label,
-                style: Theme.of(context)
-                    .textTheme
-                    .labelMedium
-                    ?.copyWith(color: foreground)),
+            child: Text(
+              status.label,
+              style: Theme.of(context).textTheme.labelMedium
+                  ?.copyWith(color: foreground),
+            ),
           ),
         ],
       ),

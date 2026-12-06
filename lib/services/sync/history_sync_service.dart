@@ -11,13 +11,24 @@ import 'package:kazumi/services/logging/logger.dart';
 import 'package:kazumi/services/storage/history_storage_coordinator.dart';
 import 'package:kazumi/services/storage/storage.dart';
 import 'package:kazumi/utils/async_serial_queue.dart';
+import 'package:kazumi/services/sync/onedrive_data/onedrive_history_state.dart';
 
 class HistorySyncService {
   static const int checkpointLogThresholdBytes = 1024 * 1024;
   static const String _pendingLogPrefix = 'history.local.pending.';
 
   HistorySyncService._internal()
-      : _applicationSupportDirectoryProvider = getApplicationSupportDirectory;
+    : _applicationSupportDirectoryProvider = getApplicationSupportDirectory,
+      _oneDriveScopeReader = (() {
+        if (!GStorage.getSetting(SettingsKeys.oneDriveEnableHistory)) {
+          return null;
+        }
+        final scope = GStorage.getSetting(SettingsKeys.oneDriveDataScope);
+        return scope.isEmpty ? null : scope;
+      }),
+      _webDavEnabledReader = (() =>
+          GStorage.getSetting(SettingsKeys.webDavEnable) &&
+          GStorage.getSetting(SettingsKeys.webDavEnableHistory));
 
   static final HistorySyncService _instance = HistorySyncService._internal();
 
@@ -25,10 +36,14 @@ class HistorySyncService {
 
   @visibleForTesting
   HistorySyncService.forTesting(Directory applicationSupportDirectory)
-      : _applicationSupportDirectoryProvider =
-            (() async => applicationSupportDirectory);
+    : _applicationSupportDirectoryProvider = (() async =>
+          applicationSupportDirectory),
+      _oneDriveScopeReader = (() => 'test'),
+      _webDavEnabledReader = (() => true);
 
   final Future<Directory> Function() _applicationSupportDirectoryProvider;
+  final String? Function() _oneDriveScopeReader;
+  final bool Function() _webDavEnabledReader;
   final AsyncSerialQueue _localLogQueue = AsyncSerialQueue();
   final AsyncSerialQueue _sequenceQueue = AsyncSerialQueue();
   int _captureSequence = 0;
@@ -83,18 +98,38 @@ class HistorySyncService {
   }
 
   Future<void> appendEvents(Iterable<HistorySyncEvent> events) async {
-    final content = HistorySyncCodec.eventsToJsonLines(events);
+    final stableEvents = events.toList();
+    final content = HistorySyncCodec.eventsToJsonLines(stableEvents);
     if (content.isEmpty) {
       return;
     }
     await _localLogQueue.run(() async {
-      final file = await localChangeLogFile();
-      await file.parent.create(recursive: true);
-      await file.writeAsString(
-        content,
-        mode: FileMode.append,
-        flush: true,
-      );
+      Object? failure;
+      StackTrace? failureStack;
+      final scope = _oneDriveScopeReader();
+      if (scope != null) {
+        try {
+          // Incremental append; WebDAV never rotates or removes this file.
+          final snapshotFile = await oneDriveSnapshotFile(scope);
+          final file = File('${snapshotFile.path}.events.jsonl');
+          await file.parent.create(recursive: true);
+          await file.writeAsString(content, mode: FileMode.append, flush: true);
+        } catch (error, stack) {
+          failure = error;
+          failureStack = stack;
+        }
+      }
+      if (_webDavEnabledReader()) {
+        try {
+          final file = await localChangeLogFile();
+          await file.parent.create(recursive: true);
+          await file.writeAsString(content, mode: FileMode.append, flush: true);
+        } catch (error, stack) {
+          failure ??= error;
+          failureStack ??= stack;
+        }
+      }
+      if (failure != null) Error.throwWithStackTrace(failure, failureStack!);
     });
   }
 
@@ -223,10 +258,12 @@ class HistorySyncService {
       await runDirectory.create(recursive: true);
 
       final pendingFiles = await _pendingLocalLogFiles(activeFile.parent);
-      final activeLength =
-          await activeFile.exists() ? await activeFile.length() : 0;
+      final activeLength = await activeFile.exists()
+          ? await activeFile.length()
+          : 0;
       final pendingLength = await _totalFileLength(pendingFiles);
-      final shouldCheckpoint = forceCheckpoint ||
+      final shouldCheckpoint =
+          forceCheckpoint ||
           pendingFiles.isNotEmpty ||
           activeLength + pendingLength > checkpointLogThresholdBytes;
 
@@ -243,27 +280,18 @@ class HistorySyncService {
           pendingFiles.add(pendingFile);
         }
         pendingFiles.sort((a, b) => a.path.compareTo(b.path));
-        return HistorySyncLogBatch(
-          files: pendingFiles,
-          shouldCheckpoint: true,
-        );
+        return HistorySyncLogBatch(files: pendingFiles, shouldCheckpoint: true);
       }
 
       if (activeLength == 0) {
-        return HistorySyncLogBatch(
-          files: [],
-          shouldCheckpoint: false,
-        );
+        return HistorySyncLogBatch(files: [], shouldCheckpoint: false);
       }
 
       final stableCopy = File(
         '${runDirectory.path}${Platform.pathSeparator}local-events.jsonl',
       );
       await activeFile.copy(stableCopy.path);
-      return HistorySyncLogBatch(
-        files: [stableCopy],
-        shouldCheckpoint: false,
-      );
+      return HistorySyncLogBatch(files: [stableCopy], shouldCheckpoint: false);
     });
   }
 
@@ -368,7 +396,8 @@ class HistorySyncService {
       File file,
       Object error,
       StackTrace stackTrace,
-    ) onInvalidFile,
+    )
+    onInvalidFile,
   }) async {
     var mergedSnapshot = snapshot;
     for (final file in eventFiles) {
@@ -394,10 +423,7 @@ class HistorySyncService {
     await Isolate.run(() async {
       final target = File(path);
       await target.parent.create(recursive: true);
-      await target.writeAsString(
-        jsonEncode(snapshotJson),
-        flush: true,
-      );
+      await target.writeAsString(jsonEncode(snapshotJson), flush: true);
     });
   }
 
@@ -405,6 +431,113 @@ class HistorySyncService {
     final directory = await _applicationSupportDirectoryProvider();
     return File('${directory.path}/webdavTemp/history.local.jsonl');
   }
+
+  Future<File> oneDriveSnapshotFile(String scope) async {
+    if (!RegExp(r'^[a-zA-Z0-9_=-]+$').hasMatch(scope)) {
+      throw const FormatException('Invalid OneDrive state scope');
+    }
+    final directory = await _applicationSupportDirectoryProvider();
+    return File('${directory.path}/onedriveSync/$scope/history.json');
+  }
+
+  Future<HistorySyncSnapshot> _readOneDriveSnapshot(String scope) async {
+    final file = await oneDriveSnapshotFile(scope);
+    final snapshot = await file.exists()
+        ? HistorySyncSnapshot.fromJson(
+            Map<String, dynamic>.from(
+              jsonDecode(await file.readAsString()) as Map,
+            ),
+          )
+        : HistorySyncSnapshot.empty();
+    final events = File('${file.path}.events.jsonl');
+    return await events.exists()
+        ? HistorySyncMerger.merge(
+            snapshot: HistorySyncSnapshot.empty(),
+            events: [
+              ...oneDriveHistoryEvents(snapshot),
+              ...HistorySyncCodec.eventsFromJsonLines(
+                await events.readAsString(),
+              ),
+            ],
+          )
+        : snapshot;
+  }
+
+  Future<void> _writeOneDriveSnapshot(
+    String scope,
+    HistorySyncSnapshot snapshot,
+  ) async {
+    final file = await oneDriveSnapshotFile(scope);
+    await file.parent.create(recursive: true);
+    final temporary = File('${file.path}.tmp');
+    await temporary.writeAsString(jsonEncode(snapshot.toJson()), flush: true);
+    await temporary.rename(file.path);
+    // Caller holds the append queue: only events included in this checkpoint
+    // are truncated. A crash before truncation safely replays the same IDs.
+    final events = File('${file.path}.events.jsonl');
+    if (await events.exists()) await events.writeAsString('', flush: true);
+  }
+
+  /// This durable state is never acknowledged/deleted by WebDAV or an upload.
+  Future<HistorySyncSnapshot> readOneDriveSnapshot(String scope) =>
+      _localLogQueue.run(() => _readOneDriveSnapshot(scope));
+
+  /// Reconcile under the same lock order as repository edits (storage -> log).
+  /// Persist first, then project, so failures and concurrent deletes remain safe.
+  Future<HistorySyncSnapshot> mergeOneDriveSnapshot(
+    String scope,
+    HistorySyncSnapshot remote, {
+    bool applyToLocal = true,
+  }) => HistoryStorageCoordinator().run(
+    () => _localLogQueue.run(() async {
+      final merged = HistorySyncMerger.merge(
+        snapshot: mergeOneDriveHistorySnapshots([
+          await _readOneDriveSnapshot(scope),
+          remote,
+        ]),
+        events: buildStateEventsFromHistories(GStorage.histories.values),
+      );
+      await _writeOneDriveSnapshot(scope, merged);
+      if (applyToLocal) {
+        if (_webDavEnabledReader()) {
+          final retained = merged.histories
+              .map((history) => history.key)
+              .toSet();
+          final deletes = <HistorySyncEvent>[];
+          for (final history in GStorage.histories.values) {
+            if (retained.contains(history.key)) continue;
+            final version =
+                merged.deletedVersions[history.key] ?? merged.clearVersion;
+            if (version == null) continue;
+            final separator = version.indexOf('|');
+            deletes.add(
+              HistorySyncEvent(
+                eventId: version.substring(separator + 1),
+                deviceId: 'onedrive-bridge',
+                seq: 0,
+                op: HistorySyncOp.deleteHistory,
+                updatedAt: int.parse(version.substring(0, separator)),
+                entityKey: history.key,
+              ),
+            );
+          }
+          if (deletes.isNotEmpty) {
+            // Preserve original deletion versions; never send an old global clear
+            // into WebDAV's newer checkpoint. This already holds the log queue.
+            final file = await localChangeLogFile();
+            await file.parent.create(recursive: true);
+            await file.writeAsString(
+              HistorySyncCodec.eventsToJsonLines(deletes),
+              mode: FileMode.append,
+              flush: true,
+            );
+          }
+        }
+        await _applySnapshotToLocal(merged);
+      }
+      return merged;
+    }),
+  );
 
   Future<int> _nextSeq() async {
     return _sequenceQueue.run(() async {
@@ -417,9 +550,13 @@ class HistorySyncService {
 
   Future<void> appendSafely(Future<void> Function() append) async {
     final webDavEnable = GStorage.getSetting(SettingsKeys.webDavEnable);
-    final historySyncEnable =
-        GStorage.getSetting(SettingsKeys.webDavEnableHistory);
-    if (webDavEnable != true || historySyncEnable != true) {
+    final historySyncEnable = GStorage.getSetting(
+      SettingsKeys.webDavEnableHistory,
+    );
+    final oneDriveHistory = GStorage.getSetting(
+      SettingsKeys.oneDriveEnableHistory,
+    );
+    if (!(webDavEnable && historySyncEnable) && !oneDriveHistory) {
       return;
     }
     try {

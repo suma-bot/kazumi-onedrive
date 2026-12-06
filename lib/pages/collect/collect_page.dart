@@ -16,6 +16,8 @@ import 'package:kazumi/pages/collect/collect_controller.dart';
 import 'package:kazumi/pages/collect/collect_library_view.dart';
 import 'package:kazumi/pages/collect/collect_sync_dialog.dart';
 import 'package:kazumi/services/storage/storage.dart';
+import 'package:kazumi/services/sync/cloud_sync_triggers.dart';
+import 'package:kazumi/services/sync/onedrive_sync_service.dart';
 
 class CollectPage extends StatefulWidget {
   const CollectPage({
@@ -51,7 +53,31 @@ class _CollectPageState extends State<CollectPage> with KazumiDialogOwner {
         CollectSyncStep.upload => collectController.uploadCollectiblesToWebDav(
             onError: onError,
           ),
+        CollectSyncStep.oneDrive => _syncOneDrive(onError),
       };
+
+  Future<bool> _syncOneDrive(ValueChanged<String> onError) async {
+    const category = OneDriveSyncCategory.collectibles;
+    final sync = OneDriveSyncService();
+    if (!canAutoSyncOneDrive(category)) {
+      onError('请连接 OneDrive 并开启收藏同步');
+      return false;
+    }
+    try {
+      await sync.sync(category);
+      collectController.loadCollectibles();
+      final failure = sync.lastError;
+      if (failure != null) {
+        onError(failure);
+        return false;
+      }
+      return true;
+    } catch (_) {
+      collectController.loadCollectibles();
+      onError(sync.lastError ?? 'OneDrive 同步失败，请稍后重试');
+      return false;
+    }
+  }
 
   @override
   void initState() {
@@ -87,6 +113,9 @@ class _CollectPageState extends State<CollectPage> with KazumiDialogOwner {
       webDavCollectiblesEnabled:
           GStorage.getSetting(SettingsKeys.webDavEnableCollect),
       bangumiEnabled: GStorage.getSetting(SettingsKeys.bangumiSyncEnable),
+      oneDriveSupported: OneDriveSyncService().supported,
+      oneDriveCollectiblesEnabled:
+          canAutoSyncOneDrive(OneDriveSyncCategory.collectibles),
     );
     await dialogs.run((task) async {
       final destination = await task.show<CollectSyncDestination>(
@@ -100,6 +129,7 @@ class _CollectPageState extends State<CollectPage> with KazumiDialogOwner {
       );
       task.withContext((context) => context.pushNamed(switch (destination) {
             CollectSyncDestination.webDavSettings => '/settings/webdav/',
+            CollectSyncDestination.oneDriveSettings => '/settings/onedrive/',
             CollectSyncDestination.bangumiSettings => '/settings/bangumi/',
           }));
     }, errorMessage: '同步未完成，请稍后重试');

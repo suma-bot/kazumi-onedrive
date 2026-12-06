@@ -1,6 +1,10 @@
+import 'dart:async';
+
 import 'package:kazumi/modules/bangumi/bangumi_item.dart';
 import 'package:kazumi/modules/history/history_module.dart';
 import 'package:kazumi/repositories/history_repository.dart';
+import 'package:kazumi/services/sync/cloud_sync_triggers.dart';
+import 'package:kazumi/services/sync/onedrive_sync_service.dart';
 import 'package:mobx/mobx.dart';
 
 part 'history_controller.g.dart';
@@ -32,6 +36,7 @@ abstract class _HistoryController with Store {
       duration: duration,
     );
     init();
+    scheduleOneDriveHistorySync();
   }
 
   Progress? lastWatching(
@@ -63,10 +68,12 @@ abstract class _HistoryController with Store {
   Future<void> deleteHistory(History history) async {
     await _historyRepository.deleteHistory(history);
     init();
+    unawaited(syncOneDriveInBackground(OneDriveSyncCategory.history));
   }
 
   Future<void> clearAll() async {
     await _historyRepository.clearAllHistories();
     histories.clear();
+    unawaited(syncOneDriveInBackground(OneDriveSyncCategory.history));
   }
 }

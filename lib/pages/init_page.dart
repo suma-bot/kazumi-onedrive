@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:kazumi/bean/dialog/dialog_helper.dart';
 import 'package:kazumi/pages/my/my_controller.dart';
 import 'package:kazumi/services/sync/bangumi_sync_service.dart';
+import 'package:kazumi/services/sync/cloud_sync_triggers.dart';
 import 'package:kazumi/services/sync/danmaku_shield_sync_service.dart';
+import 'package:kazumi/services/sync/onedrive_sync_service.dart';
 import 'package:kazumi/services/sync/webdav.dart';
 import 'package:kazumi/services/storage/storage.dart';
 import 'package:kazumi/plugins/plugins_controller.dart';
@@ -141,9 +143,14 @@ class _InitPageState extends State<InitPage> {
     };
   }
 
-  // migrate collect from old version (favorites)
+  // Migrate old favorites before any OneDrive pass can publish the library.
   Future<void> _migrateStorage() async {
-    await collectController.migrateCollect();
+    final collection = collectController;
+    await collection.migrateCollect();
+    await syncOneDriveInBackground();
+    if (canAutoSyncOneDrive(OneDriveSyncCategory.collectibles)) {
+      collection.loadCollectibles();
+    }
   }
 
   Future<void> _loadShaders() async {
@@ -159,7 +166,7 @@ class _InitPageState extends State<InitPage> {
       KazumiLogger().i('WebDav: Starting WebDav initialization');
       try {
         await webDav.init();
-        await widget.danmakuShieldSync.syncIfEnabled();
+        await widget.danmakuShieldSync.syncIfEnabled(includeOneDrive: false);
         if (webDavEnableHistory) {
           try {
             await webDav.syncHistory();

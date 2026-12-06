@@ -6,12 +6,13 @@ import 'package:kazumi/bean/widget/state_presentation.dart';
 import 'package:kazumi/modules/bangumi/sync_priority.dart';
 import 'package:kazumi/modules/collect/collect_sync_plan.dart';
 
-enum CollectSyncDestination { webDavSettings, bangumiSettings }
+enum CollectSyncDestination { webDavSettings, oneDriveSettings, bangumiSettings }
 
 enum CollectSyncStep {
   webDav('WebDAV 收藏', '合并本地与云端收藏', Icons.cloud_sync_rounded),
   bangumi('Bangumi 状态', '同步追番状态', Icons.bookmarks_rounded),
-  upload('回传 WebDAV', '上传合并后的收藏', Icons.cloud_upload_rounded);
+  upload('回传 WebDAV', '上传合并后的收藏', Icons.cloud_upload_rounded),
+  oneDrive('OneDrive 收藏', '合并本地与 OneDrive 收藏', Icons.cloud_outlined);
 
   const CollectSyncStep(this._title, this._description, this._icon);
 
@@ -22,6 +23,7 @@ enum CollectSyncStep {
   CollectSyncDestination get _settings => switch (this) {
         bangumi => CollectSyncDestination.bangumiSettings,
         webDav || upload => CollectSyncDestination.webDavSettings,
+        oneDrive => CollectSyncDestination.oneDriveSettings,
       };
 }
 
@@ -74,6 +76,8 @@ class _CollectSyncDialogState extends State<CollectSyncDialog> {
         if (widget.plan.shouldSyncWebDavCollectibles &&
             widget.plan.shouldSyncBangumi)
           _StepState(CollectSyncStep.upload),
+        if (widget.plan.oneDriveCollectiblesEnabled)
+          _StepState(CollectSyncStep.oneDrive),
       ];
 
   // Removed routes can stay mounted until their exit animation ends.
@@ -235,6 +239,10 @@ class _CollectSyncDialogState extends State<CollectSyncDialog> {
               if (!widget.plan.canSync) ...[
                 _setupRow(CollectSyncDestination.webDavSettings),
                 const SizedBox(height: splitListRowGap),
+                if (widget.plan.oneDriveSupported) ...[
+                  _setupRow(CollectSyncDestination.oneDriveSettings),
+                  const SizedBox(height: splitListRowGap),
+                ],
                 _setupRow(CollectSyncDestination.bangumiSettings),
               ] else ...[
                 for (var i = 0; i < _steps.length; i++) ...[
@@ -291,6 +299,11 @@ class _CollectSyncDialogState extends State<CollectSyncDialog> {
           'WebDAV',
           '设置服务器，开启收藏同步',
           Icons.cloud_sync_rounded
+        ),
+      CollectSyncDestination.oneDriveSettings => (
+          'OneDrive',
+          '连接个人微软帐号，开启收藏同步',
+          Icons.cloud_outlined
         ),
       CollectSyncDestination.bangumiSettings => (
           'Bangumi',

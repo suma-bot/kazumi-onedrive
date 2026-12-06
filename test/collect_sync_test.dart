@@ -12,6 +12,19 @@ import 'package:kazumi/modules/collect/collect_type.dart';
 
 void main() {
   group('CollectSyncPlan', () {
+    test('OneDrive collectibles can sync without enabling WebDAV or Bangumi', () {
+      const plan = CollectSyncPlan(
+        webDavEnabled: false,
+        webDavCollectiblesEnabled: false,
+        bangumiEnabled: false,
+        oneDriveSupported: true,
+        oneDriveCollectiblesEnabled: true,
+      );
+      expect(plan.canSync, isTrue);
+      expect(plan.shouldSyncWebDavCollectibles, isFalse);
+      expect(plan.shouldSyncBangumi, isFalse);
+    });
+
     test('keeps WebDAV history-only mode out of collectible sync', () {
       const plan = CollectSyncPlan(
         webDavEnabled: true,

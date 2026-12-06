@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:kazumi/repositories/danmaku_shield_repository.dart';
 import 'package:kazumi/services/logging/logger.dart';
+import 'package:kazumi/services/sync/cloud_sync_triggers.dart';
+import 'package:kazumi/services/sync/onedrive_sync_service.dart';
 import 'package:kazumi/services/sync/webdav.dart';
 
 class DanmakuShieldSyncService {
@@ -18,16 +20,23 @@ class DanmakuShieldSyncService {
         .listen((_) => _schedule());
   }
 
+  static const _oneDriveCategory = OneDriveSyncCategory.danmakuShield;
+
   void _schedule() {
     _timer?.cancel();
-    if (!_webDav.isDanmakuShieldSyncEnabled) return;
+    if (!_webDav.isDanmakuShieldSyncEnabled &&
+        !canAutoSyncOneDrive(_oneDriveCategory)) {
+      return;
+    }
     _timer = Timer(const Duration(milliseconds: 500), () {
+      _timer = null;
       unawaited(syncIfEnabled());
     });
   }
 
   Future<void> sync() async {
-    _timer?.cancel();
+    // A manual WebDAV sync must not cancel an independently queued OneDrive pass.
+    if (!canAutoSyncOneDrive(_oneDriveCategory)) _timer?.cancel();
     if (!_webDav.isDanmakuShieldSyncEnabled) return;
     await _webDav.syncDanmakuShield(
       deviceId: await _repository.getDeviceId(),
@@ -35,7 +44,7 @@ class DanmakuShieldSyncService {
     );
   }
 
-  Future<void> syncIfEnabled() async {
+  Future<void> syncIfEnabled({bool includeOneDrive = true}) async {
     try {
       await sync();
     } catch (e, stackTrace) {
@@ -45,6 +54,7 @@ class DanmakuShieldSyncService {
         stackTrace: stackTrace,
       );
     }
+    if (includeOneDrive) await syncOneDriveInBackground(_oneDriveCategory);
   }
 
   Future<void> dispose() async {

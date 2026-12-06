@@ -15,6 +15,15 @@
 <p>使用 Flutter 开发的基于自定义规则的番剧采集与在线观看程序。使用最多五行基于 <code>Xpath</code> 语法的选择器构建自己的规则。支持规则导入与规则分享。支持基于 <code>Anime4K</code> 的实时超分辨率。绝赞开发中 (～￣▽￣)～</p>
 </div>
 
+## Kazumi OneDrive 版
+
+这是 [Predidit/Kazumi](https://github.com/Predidit/Kazumi) 的独立发行版，起点为[上游提交 `1059fd0`](https://github.com/Predidit/Kazumi/commit/1059fd05e3bb00c528e84c360511390f08e52584)，保留 GPL-3.0 许可。
+
+- 从[本仓库的发布页](https://github.com/suma-bot/kazumi-onedrive/releases)下载 Windows 便携版或 Android ARM64 版。
+- 在「设置 → 同步设置」连接 OneDrive。可以独立选择观看历史与续播进度、追番收藏和弹幕屏蔽规则，也可以继续使用 WebDAV。
+- OneDrive 使用个人微软帐号，只读写 Kazumi 的专用目录；首次启用后可先点「立即同步」。视频文件不会上传。
+- Android 版的包标识为 `com.sumabot.kazumi`，可与上游版并存。本仓库的正式 APK 使用同一签名并递增版本号。
+
 ## 支持平台
 
 - Android 10 及以上

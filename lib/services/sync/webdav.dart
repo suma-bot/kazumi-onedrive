@@ -9,7 +9,7 @@ import 'package:kazumi/modules/collect/collect_module.dart';
 import 'package:kazumi/modules/collect/collect_change_module.dart';
 import 'package:kazumi/services/sync/history_sync_service.dart';
 import 'package:kazumi/services/sync/webdav_remote_file_commit.dart';
-import 'package:kazumi/utils/async_serial_queue.dart';
+import 'package:kazumi/services/sync/cloud_sync_queue.dart';
 import 'package:kazumi/utils/async_single_flight.dart';
 
 class WebDav {
@@ -30,7 +30,6 @@ class WebDav {
 
   final AsyncSingleFlight<void> _historySyncSingleFlight =
       AsyncSingleFlight<void>();
-  final AsyncSerialQueue _webDavOperationQueue = AsyncSerialQueue();
   final WebDavRemoteFileCommitter _remoteFileCommitter =
       const WebDavRemoteFileCommitter();
 
@@ -84,7 +83,7 @@ class WebDav {
   }
 
   Future<T> _runWebDavExclusive<T>(Future<T> Function() action) {
-    return _webDavOperationQueue.run(action);
+    return CloudSyncQueue.instance.run(action);
   }
 
   bool get isDanmakuShieldSyncEnabled =>

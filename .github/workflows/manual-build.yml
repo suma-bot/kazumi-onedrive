@@ -1,0 +1,481 @@
+name: Manual build
+
+# No push, tag, PR, schedule, or workflow_run triggers.
+on:
+  workflow_dispatch:
+    inputs:
+      windows:
+        description: Build Windows x64 portable ZIP
+        type: boolean
+        default: true
+      android:
+        description: Build and sign Android ARM64 APK (main only)
+        type: boolean
+        default: false
+      test:
+        description: Run Flutter tests
+        type: boolean
+        default: true
+      analyze:
+        description: Run Flutter analyze
+        type: boolean
+        default: true
+      release:
+        description: Publish selected outputs to this repository Releases (main only)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: manual-build-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Flutter 3.50.2; bootstrap from Git, not the missing full Windows SDK ZIP.
+  FLUTTER_COMMIT: 7ba05ddf9b7af365a5d690bd7c42718d74a17a75
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      build_number: ${{ steps.meta.outputs.build_number }}
+      apk_version_code: ${{ steps.meta.outputs.apk_version_code }}
+      windows_build_number: ${{ steps.meta.outputs.windows_build_number }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Validate selection and calculate immutable run version
+        id: meta
+        env:
+          SELECT_WINDOWS: ${{ inputs.windows }}
+          SELECT_ANDROID: ${{ inputs.android }}
+          SELECT_TEST: ${{ inputs.test }}
+          SELECT_ANALYZE: ${{ inputs.analyze }}
+          SELECT_RELEASE: ${{ inputs.release }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+          selected = {k: os.environ['SELECT_' + k] == 'true'
+                      for k in ('WINDOWS', 'ANDROID', 'TEST', 'ANALYZE', 'RELEASE')}
+          if not any(selected[k] for k in ('WINDOWS', 'ANDROID', 'TEST', 'ANALYZE')):
+              raise SystemExit('Select a platform, test, or analyze; nothing is built implicitly.')
+          if selected['RELEASE'] and not (selected['WINDOWS'] or selected['ANDROID']):
+              raise SystemExit('Release requires at least one selected platform.')
+          if selected['ANDROID'] or selected['RELEASE']:
+              if os.environ['GITHUB_REPOSITORY'] != 'suma-bot/kazumi-onedrive' or os.environ['GITHUB_REF'] != 'refs/heads/main':
+                  raise SystemExit('Android signing and Releases are restricted to this repository main branch.')
+          match = re.search(r'^version:\s*(\d+\.\d+\.\d+)(?:\+\d+)?\s*$',
+                            Path('pubspec.yaml').read_text(encoding='utf-8'), re.M)
+          if not match:
+              raise SystemExit('pubspec version must be a numeric three-part SemVer.')
+          version = match[1]
+          run = int(os.environ['GITHUB_RUN_NUMBER'])
+          # Never lower/reset this base or recreate the workflow with a reset run counter.
+          number = 1_000_000 + run
+          code = number * 10 + 2
+          if run < 1 or code > 2_100_000_000:
+              raise SystemExit('Android versionCode exhausted; plan a migration before building.')
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
+              for key, value in {'version': version, 'tag': f'{version}.{run}',
+                                 'build_number': number, 'apk_version_code': code,
+                                 'windows_build_number': run % 65536}.items():
+                  print(f'{key}={value}', file=out)
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as out:
+              print(f'## Selected build\nRelease version: `{version}.{run}`\n\n'
+                    f'Android ARM64 versionCode: `{code}`\n\n'
+                    + '\n'.join(f'- {k.lower()}: {v}' for k, v in selected.items()), file=out)
+          PY
+
+  verify:
+    needs: prepare
+    if: ${{ inputs.test || inputs.analyze }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          submodules: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: flutter/flutter
+          ref: ${{ env.FLUTTER_COMMIT }}
+          path: .flutter-sdk
+          persist-credentials: false
+          submodules: false
+      - name: Set up Flutter and native hook tools
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ pkg-config
+          git -C .flutter-sdk fetch --depth=1 origin refs/tags/3.50.2:refs/tags/3.50.2
+          test "$(git -C .flutter-sdk rev-list -n 1 3.50.2)" = "$FLUTTER_COMMIT"
+          mv .flutter-sdk "$RUNNER_TEMP/flutter-sdk"
+          export PUB_CACHE="$RUNNER_TEMP/pub-cache"
+          echo "PUB_CACHE=$PUB_CACHE" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/flutter-sdk/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/flutter-sdk/bin/flutter" config --no-analytics
+          "$RUNNER_TEMP/flutter-sdk/bin/flutter" --version
+      - name: Resolve dependencies
+        run: flutter pub get
+      - name: Analyze
+        if: ${{ inputs.analyze }}
+        run: flutter analyze --no-fatal-infos --fatal-warnings
+      - name: Test
+        if: ${{ inputs.test }}
+        run: flutter test
+
+  windows:
+    needs: [prepare, verify]
+    if: ${{ !cancelled() && inputs.windows && needs.prepare.result == 'success' && (needs.verify.result == 'success' || needs.verify.result == 'skipped') }}
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - name: Enable long paths
+        run: git config --system core.longpaths true
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          submodules: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: flutter/flutter
+          ref: ${{ env.FLUTTER_COMMIT }}
+          path: .flutter-sdk
+          persist-credentials: false
+          submodules: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Set up Flutter and Windows native tools
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # media_kit's 7z hook runs tar; ensure Windows bsdtar wins over Git's tar.
+          "$env:SystemRoot\System32" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          git -C .flutter-sdk fetch --depth=1 origin refs/tags/3.50.2:refs/tags/3.50.2
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot fetch the Flutter version tag.' }
+          $commit = git -C .flutter-sdk rev-list -n 1 3.50.2
+          if ($commit -ne $env:FLUTTER_COMMIT) { throw 'Flutter tag no longer matches the pinned commit.' }
+          Move-Item .flutter-sdk "$env:RUNNER_TEMP/flutter-sdk"
+          "$env:RUNNER_TEMP\flutter-sdk\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          $env:PUB_CACHE = "$env:RUNNER_TEMP/pub-cache"
+          "PUB_CACHE=$env:PUB_CACHE" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $env:PATH = "$env:SystemRoot\System32;$env:PATH"
+          & "$env:SystemRoot\System32\tar.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw 'Windows bsdtar is required for media_kit 7z bundles.' }
+          & "$env:RUNNER_TEMP\flutter-sdk\bin\flutter.bat" config --no-analytics --enable-windows-desktop
+          if ($LASTEXITCODE -ne 0) { throw 'Flutter bootstrap/config failed.' }
+          & "$env:RUNNER_TEMP\flutter-sdk\bin\flutter.bat" --version
+          if ($LASTEXITCODE -ne 0) { throw 'Flutter SDK bootstrap failed.' }
+          & "$env:RUNNER_TEMP\flutter-sdk\bin\flutter.bat" doctor -v
+          if ($LASTEXITCODE -ne 0) { throw 'Flutter doctor failed.' }
+      - name: Resolve dependencies
+        run: flutter pub get
+      - name: Build Windows x64
+        env:
+          APP_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          # Windows VERSIONINFO components are 16-bit; Android's large base is separate.
+          BUILD_NUMBER: ${{ needs.prepare.outputs.windows_build_number }}
+        shell: pwsh
+        run: |
+          flutter build windows --release --target-platform=windows-x64 --build-name="$env:APP_VERSION" --build-number="$env:BUILD_NUMBER" --dart-define="KAZUMI_RELEASE_VERSION=$env:RELEASE_TAG"
+          if ($LASTEXITCODE -ne 0) { throw 'Windows build failed.' }
+      - name: Package complete portable bundle and licenses
+        env:
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bundle = 'build/windows/x64/runner/Release'
+          foreach ($path in @("$bundle/kazumi.exe", "$bundle/flutter_windows.dll", "$bundle/data/flutter_assets", "$bundle/libmpv-2.dll")) {
+            if (-not (Test-Path -LiteralPath $path)) { throw "Missing portable dependency: $path" }
+          }
+          Copy-Item LICENSE "$bundle/LICENSE"
+          if (Test-Path licenses) { Copy-Item licenses "$bundle/licenses" -Recurse }
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          $zip = "dist/Kazumi_windows_x64_$env:RELEASE_TAG.zip"
+          Compress-Archive -Path "$bundle/*" -DestinationPath $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $([System.IO.Path]::GetFileName($zip))" | Set-Content "$zip.sha256" -Encoding ascii
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-x64-${{ needs.prepare.outputs.tag }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+  android-unsigned:
+    needs: [prepare, verify]
+    if: ${{ !cancelled() && inputs.android && needs.prepare.result == 'success' && (needs.verify.result == 'success' || needs.verify.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      apk_sha256: ${{ steps.package.outputs.apk_sha256 }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          submodules: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: flutter/flutter
+          ref: ${{ env.FLUTTER_COMMIT }}
+          path: .flutter-sdk
+          persist-credentials: false
+          submodules: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install native tools and exact NDK
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build g++ unzip
+          sdkmanager 'ndk;28.2.13676358' 'build-tools;35.0.0'
+          git -C .flutter-sdk fetch --depth=1 origin refs/tags/3.50.2:refs/tags/3.50.2
+          test "$(git -C .flutter-sdk rev-list -n 1 3.50.2)" = "$FLUTTER_COMMIT"
+          mv .flutter-sdk "$RUNNER_TEMP/flutter-sdk"
+          export PUB_CACHE="$RUNNER_TEMP/pub-cache"
+          echo "PUB_CACHE=$PUB_CACHE" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/flutter-sdk/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/flutter-sdk/bin/flutter" config --no-analytics
+          "$RUNNER_TEMP/flutter-sdk/bin/flutter" --version
+      - name: Resolve dependencies
+        run: flutter pub get
+      - name: Build unsigned ARM64 only
+        env:
+          APP_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+        shell: bash
+        run: |
+          flutter build apk --release --target-platform=android-arm64 --split-per-abi \
+            --build-name="$APP_VERSION" --build-number="$BUILD_NUMBER" \
+            --dart-define="KAZUMI_RELEASE_VERSION=$RELEASE_TAG"
+      - name: Verify unsigned output and record provenance
+        id: package
+        env:
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          APK_VERSION_CODE: ${{ needs.prepare.outputs.apk_version_code }}
+        shell: bash
+        run: |
+          apk=build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          test -f "$apk"
+          # Fail if Gradle ever reintroduces debug or any other signing.
+          if "$tools/apksigner" verify "$apk" >/dev/null 2>&1; then
+            echo 'Expected an unsigned release APK, but a signature is present.' >&2
+            exit 1
+          fi
+          mkdir unsigned
+          cp "$apk" unsigned/app-arm64-v8a-release.apk
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          digest = hashlib.sha256(Path('unsigned/app-arm64-v8a-release.apk').read_bytes()).hexdigest()
+          manifest = {'repository': os.environ['GITHUB_REPOSITORY'], 'commit': os.environ['GITHUB_SHA'],
+                      'run_id': os.environ['GITHUB_RUN_ID'], 'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'],
+                      'tag': os.environ['RELEASE_TAG'], 'version_code': os.environ['APK_VERSION_CODE'],
+                      'apk_sha256': digest}
+          Path('unsigned/provenance.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
+              print(f'apk_sha256={digest}', file=out)
+          PY
+      - name: Upload unsigned APK for the same-run signer
+        id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: android-unsigned-${{ needs.prepare.outputs.tag }}-${{ github.run_attempt }}
+          path: unsigned/*
+          if-no-files-found: error
+          retention-days: 1
+
+  android-sign:
+    # Fresh hosted runner, no repository checkout, Flutter, Gradle, cache, or build hooks.
+    needs: [prepare, android-unsigned]
+    if: ${{ !cancelled() && inputs.android && needs.android-unsigned.result == 'success' && github.repository == 'suma-bot/kazumi-onedrive' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install signing tools before accessing any signing secrets
+        run: sdkmanager 'build-tools;35.0.0'
+      - name: Download exact artifact ID from this run
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.android-unsigned.outputs.artifact_id }}
+          path: unsigned
+          merge-multiple: true
+      - name: Verify same-run provenance, package, version and ARM64 before secrets
+        env:
+          EXPECTED_SHA256: ${{ needs.android-unsigned.outputs.apk_sha256 }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          APK_VERSION_CODE: ${{ needs.prepare.outputs.apk_version_code }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, re
+          from pathlib import Path
+          root = Path('unsigned')
+          if {p.name for p in root.iterdir()} != {'app-arm64-v8a-release.apk', 'provenance.json'}:
+              raise SystemExit('Unexpected artifact contents.')
+          manifest = json.loads((root / 'provenance.json').read_text(encoding='utf-8'))
+          expected = {'repository': 'suma-bot/kazumi-onedrive', 'commit': os.environ['GITHUB_SHA'],
+                      'run_id': os.environ['GITHUB_RUN_ID'], 'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'],
+                      'tag': os.environ['RELEASE_TAG'], 'version_code': os.environ['APK_VERSION_CODE'],
+                      'apk_sha256': os.environ['EXPECTED_SHA256']}
+          if manifest != expected or not re.fullmatch(r'[a-f0-9]{64}', expected['apk_sha256']):
+              raise SystemExit('Artifact provenance does not match this run.')
+          if hashlib.sha256((root / 'app-arm64-v8a-release.apk').read_bytes()).hexdigest() != expected['apk_sha256']:
+              raise SystemExit('APK digest mismatch.')
+          PY
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          apk=unsigned/app-arm64-v8a-release.apk
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/apk-badging.txt"
+          grep -Eq "^package: name='com.sumabot.kazumi' versionCode='$APK_VERSION_CODE' " "$RUNNER_TEMP/apk-badging.txt"
+          grep -Eq "^native-code: 'arm64-v8a'[[:space:]]*$" "$RUNNER_TEMP/apk-badging.txt"
+          if "$tools/apksigner" verify "$apk" >/dev/null 2>&1; then
+            echo 'Refusing an already signed APK.' >&2
+            exit 1
+          fi
+      - name: Sign with the fixed repository key and verify identity
+        env:
+          ANDROID_RELEASE_KEYSTORE_B64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_B64 }}
+          ANDROID_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          APK_VERSION_CODE: ${{ needs.prepare.outputs.apk_version_code }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          keydir=$(mktemp -d "$RUNNER_TEMP/kazumi-sign.XXXXXXXX")
+          trap 'rm -rf -- "$keydir"' EXIT
+          # gh secret set via stdin may preserve trailing CR/LF; strip only those.
+          while [[ "$ANDROID_RELEASE_KEYSTORE_B64" == *$'\r' || "$ANDROID_RELEASE_KEYSTORE_B64" == *$'\n' ]]; do
+            ANDROID_RELEASE_KEYSTORE_B64=${ANDROID_RELEASE_KEYSTORE_B64%?}
+          done
+          while [[ "$ANDROID_RELEASE_KEYSTORE_PASSWORD" == *$'\r' || "$ANDROID_RELEASE_KEYSTORE_PASSWORD" == *$'\n' ]]; do
+            ANDROID_RELEASE_KEYSTORE_PASSWORD=${ANDROID_RELEASE_KEYSTORE_PASSWORD%?}
+          done
+          test -n "$ANDROID_RELEASE_KEYSTORE_B64"
+          test -n "$ANDROID_RELEASE_KEYSTORE_PASSWORD"
+          printf '%s' "$ANDROID_RELEASE_KEYSTORE_B64" | base64 --decode > "$keydir/release.p12"
+          unset ANDROID_RELEASE_KEYSTORE_B64
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          mkdir signed
+          output="signed/Kazumi_android_arm64_$RELEASE_TAG.apk"
+          "$tools/zipalign" -P 16 -f 4 unsigned/app-arm64-v8a-release.apk "$keydir/aligned.apk"
+          "$tools/apksigner" sign --ks "$keydir/release.p12" --ks-type PKCS12 \
+            --ks-key-alias kazumi-release --ks-pass env:ANDROID_RELEASE_KEYSTORE_PASSWORD \
+            --key-pass env:ANDROID_RELEASE_KEYSTORE_PASSWORD --out "$output" "$keydir/aligned.apk"
+          unset ANDROID_RELEASE_KEYSTORE_PASSWORD
+          "$tools/apksigner" verify --verbose --print-certs "$output" > "$keydir/certs.txt"
+          python3 - "$keydir/certs.txt" <<'PY'
+          import re, sys
+          from pathlib import Path
+          text = Path(sys.argv[1]).read_text(encoding='utf-8')
+          fingerprints = re.findall(r'^Signer #\d+ certificate SHA-256 digest: ([a-fA-F0-9:]+)$', text, re.M)
+          expected = 'c841e22ce9863814007e46745472f60f6543d5220ad11cb5c669162ace74d555'
+          if len(fingerprints) != 1 or fingerprints[0].replace(':', '').lower() != expected:
+              raise SystemExit('Signing certificate mismatch; no fallback key is allowed.')
+          print('Verified fixed Android certificate SHA-256: ' + expected)
+          PY
+          "$tools/zipalign" -c -P 16 4 "$output"
+          "$tools/aapt" dump badging "$output" > "$keydir/badging.txt"
+          grep -Eq "^package: name='com.sumabot.kazumi' versionCode='$APK_VERSION_CODE' " "$keydir/badging.txt"
+          grep -Eq "^native-code: 'arm64-v8a'[[:space:]]*$" "$keydir/badging.txt"
+          (cd signed && sha256sum "Kazumi_android_arm64_$RELEASE_TAG.apk" > "Kazumi_android_arm64_$RELEASE_TAG.apk.sha256")
+          printf '%s\n' 'c841e22ce9863814007e46745472f60f6543d5220ad11cb5c669162ace74d555' > signed/release-cert.sha256
+          printf '## Android signed\nPackage: `com.sumabot.kazumi`\n\nVersionCode: `%s`\n\nFixed certificate verified.\n' "$APK_VERSION_CODE" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: android-arm64-${{ needs.prepare.outputs.tag }}
+          path: |
+            signed/*.apk
+            signed/*.apk.sha256
+            signed/release-cert.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    needs: [prepare, windows, android-sign]
+    if: ${{ !cancelled() && inputs.release && needs.prepare.result == 'success' && (!inputs.windows || needs.windows.result == 'success') && (!inputs.android || needs.android-sign.result == 'success') && github.repository == 'suma-bot/kazumi-onedrive' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download selected Windows output from this run
+        if: ${{ inputs.windows }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: windows-x64-${{ needs.prepare.outputs.tag }}
+          path: release
+      - name: Download selected signed Android output from this run
+        if: ${{ inputs.android }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: android-arm64-${{ needs.prepare.outputs.tag }}
+          path: release
+      - name: Verify checksums and publish only this run's outputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: suma-bot/kazumi-onedrive
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          APP_VERSION: ${{ needs.prepare.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release
+          shopt -s nullglob
+          checksums=(*.apk.sha256 *.zip.sha256)
+          test "${#checksums[@]}" -gt 0
+          sha256sum --check --strict "${checksums[@]}"
+          assets=(*.apk *.apk.sha256 *.zip *.zip.sha256)
+          if [[ -f release-cert.sha256 ]]; then assets+=(release-cert.sha256); fi
+          test "${#assets[@]}" -gt 0
+          # Reject an existing tag and publication older than the latest numeric release.
+          gh api "repos/$GH_REPO/git/matching-refs/tags/$RELEASE_TAG" > "$RUNNER_TEMP/existing-tags.json"
+          gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" > "$RUNNER_TEMP/existing-releases.json"
+          python3 - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          tag = os.environ['RELEASE_TAG']
+          temp = Path(os.environ['RUNNER_TEMP'])
+          refs = json.loads((temp / 'existing-tags.json').read_text(encoding='utf-8'))
+          if any(ref['ref'] == 'refs/tags/' + tag for ref in refs):
+              raise SystemExit('This tag already exists; start a new workflow run instead of overwriting it.')
+          current = tuple(map(int, tag.split('.')))
+          pages = json.loads((temp / 'existing-releases.json').read_text(encoding='utf-8'))
+          for page in pages:
+              for release in page:
+                  name = release['tag_name']
+                  if not release['draft'] and re.fullmatch(r'\d+(?:\.\d+)+', name):
+                      previous = tuple(map(int, name.split('.')))
+                      if current <= previous:
+                          raise SystemExit('This release version is not newer than an existing published release.')
+          PY
+          printf 'Independent Kazumi build from `%s`.\n\nUpstream application version: `%s`.\n\nSource: https://github.com/suma-bot/kazumi-onedrive/tree/%s\n\nGPL-3.0 upstream: https://github.com/Predidit/Kazumi (imported snapshot 1059fd0).\n\nWindows ZIP is unsigned. Android APK uses the fixed com.sumabot.kazumi certificate.\n' "$GITHUB_SHA" "$APP_VERSION" "$GITHUB_SHA" > "$RUNNER_TEMP/release-notes.md"
+          gh release create "$RELEASE_TAG" "${assets[@]}" --repo "$GH_REPO" --target "$GITHUB_SHA" \
+            --title "Kazumi $RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md" --latest
