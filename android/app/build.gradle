@@ -51,6 +51,14 @@ android {
         targetSdkVersion flutter.targetSdkVersion
         versionCode flutterVersionCode.toInteger()
         versionName flutterVersionName
+
+        // Flutter's default ABI set can include native libraries from other
+        // architectures even when the Dart build targets ARM64 alone.
+        if (project.findProperty('target-platform') == 'android-arm64' &&
+                project.findProperty('split-per-abi') != 'true') {
+            ndk.abiFilters.clear()
+            ndk.abiFilters.add('arm64-v8a')
+        }
     }
 
     buildTypes {
