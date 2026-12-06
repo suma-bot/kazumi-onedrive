@@ -147,8 +147,6 @@ void main() {
         ..connectGate = Completer<void>();
       addTearDown(service.dispose);
       await _pump(tester, OneDriveSyncPage(service: service));
-      final semantics = tester.ensureSemantics();
-      addTearDown(semantics.dispose);
       expect(_switch(tester, 'onedrive-enabled').onChanged, isNull);
       await tester.tap(find.text('连接 OneDrive'));
       await tester.pump();
